@@ -5,6 +5,7 @@ const STORAGE_KEYS = {
   GAS_URL: 'smo_staff_gas_url',
   ACTIVITIES: 'smo_staff_activities',
   REGISTRATIONS: 'smo_staff_registrations',
+  ACTIVITY_SHEETS: 'smo_staff_activity_sheets',
   BACKUPS: 'smo_staff_backups',
   STAFF_USERS: 'smo_staff_users',
   ADMIN_USERS: 'smo_admin_users',
@@ -162,6 +163,7 @@ const SEED_BACKUPS = [
 class SmoStaffAPI {
   constructor() {
     this.recentDeletedRegIds = new Set();
+    this.activeMutations = 0;
     this.initLocalStorage();
   }
 
@@ -240,7 +242,7 @@ class SmoStaffAPI {
 
   async syncDataFromGoogleSheets() {
     const gasUrl = this.getGasUrl();
-    if (!gasUrl) return false;
+    if (!gasUrl || this.activeMutations > 0) return false;
 
     try {
       // 1. Ultra-Fast Single Unified Request (Fetches all 5 tables in 1 HTTP payload)
@@ -251,7 +253,11 @@ class SmoStaffAPI {
           localStorage.setItem(STORAGE_KEYS.ACTIVITIES, JSON.stringify(this.sanitizeActivities(json.data.activities)));
         }
         if (Array.isArray(json.data.registrations)) {
-          localStorage.setItem(STORAGE_KEYS.REGISTRATIONS, JSON.stringify(json.data.registrations));
+          const filteredRegs = json.data.registrations.filter(r => !this.recentDeletedRegIds.has(String(r.regId)));
+          localStorage.setItem(STORAGE_KEYS.REGISTRATIONS, JSON.stringify(filteredRegs));
+        }
+        if (json.data.activitySheets && typeof json.data.activitySheets === 'object') {
+          localStorage.setItem(STORAGE_KEYS.ACTIVITY_SHEETS, JSON.stringify(json.data.activitySheets));
         }
         if (Array.isArray(json.data.staffUsers)) {
           localStorage.setItem(STORAGE_KEYS.STAFF_USERS, JSON.stringify(json.data.staffUsers));
@@ -290,7 +296,8 @@ class SmoStaffAPI {
         localStorage.setItem(STORAGE_KEYS.ACTIVITIES, JSON.stringify(this.sanitizeActivities(actJson.data)));
       }
       if (regJson && regJson.status === 'success' && Array.isArray(regJson.data)) {
-        localStorage.setItem(STORAGE_KEYS.REGISTRATIONS, JSON.stringify(regJson.data));
+        const filteredRegs = regJson.data.filter(r => !this.recentDeletedRegIds.has(String(r.regId)));
+        localStorage.setItem(STORAGE_KEYS.REGISTRATIONS, JSON.stringify(filteredRegs));
       }
       if (staffJson && staffJson.status === 'success' && Array.isArray(staffJson.data)) {
         localStorage.setItem(STORAGE_KEYS.STAFF_USERS, JSON.stringify(staffJson.data));
@@ -566,6 +573,63 @@ class SmoStaffAPI {
     return { success: true };
   }
 
+  getActivitySheetName(activityId) {
+    const cleanId = String(activityId || '').trim();
+    if (!cleanId) return '';
+    try {
+      const sheetsMap = JSON.parse(localStorage.getItem(STORAGE_KEYS.ACTIVITY_SHEETS) || '{}');
+      if (sheetsMap[cleanId]) return sheetsMap[cleanId];
+    } catch (e) {}
+    const acts = this.getActivities();
+    const found = acts.find(a => String(a.id).trim() === cleanId);
+    return (found && found.sheetName) ? found.sheetName : '';
+  }
+
+  /**
+   * ดึงข้อมูลผู้สมัครจากชีทของกิจกรรมนั้นๆ โดยตรง (Per-Activity Sheet Sync)
+   */
+  async syncActivityRegistrations(activityId) {
+    const gasUrl = this.getGasUrl();
+    const cleanId = String(activityId || '').trim();
+    if (!gasUrl || !cleanId) return { success: false, sheetName: '', registrations: [] };
+
+    try {
+      const res = await fetch(`${gasUrl}?action=getActivityRegistrations&activityId=${encodeURIComponent(cleanId)}`);
+      const json = await res.json();
+      if (json && json.status === 'success' && Array.isArray(json.data)) {
+        const freshRegs = json.data.filter(r => !this.recentDeletedRegIds.has(String(r.regId)));
+        const sheetName = json.sheetName || '';
+
+        if (sheetName) {
+          const sheetsMap = JSON.parse(localStorage.getItem(STORAGE_KEYS.ACTIVITY_SHEETS) || '{}');
+          sheetsMap[cleanId] = sheetName;
+          localStorage.setItem(STORAGE_KEYS.ACTIVITY_SHEETS, JSON.stringify(sheetsMap));
+        }
+
+        // Replace registrations for this activityId while preserving other activities' registrations
+        const allRegs = JSON.parse(localStorage.getItem(STORAGE_KEYS.REGISTRATIONS) || '[]');
+        const otherRegs = allRegs.filter(r => String(r.activityId).trim() !== cleanId);
+        const merged = [...freshRegs, ...otherRegs];
+        localStorage.setItem(STORAGE_KEYS.REGISTRATIONS, JSON.stringify(merged));
+
+        // Update activity registeredCount & sheetName in local cache
+        const activities = this.getActivities();
+        const actIdx = activities.findIndex(a => String(a.id).trim() === cleanId);
+        if (actIdx !== -1) {
+          activities[actIdx].registeredCount = freshRegs.length;
+          if (sheetName) activities[actIdx].sheetName = sheetName;
+          localStorage.setItem(STORAGE_KEYS.ACTIVITIES, JSON.stringify(activities));
+        }
+
+        return { success: true, sheetName, registrations: freshRegs };
+      }
+    } catch (err) {
+      console.warn(`Sync activity sheet failed for ${cleanId}:`, err);
+    }
+
+    return { success: false, sheetName: this.getActivitySheetName(cleanId), registrations: [] };
+  }
+
   // --- REGISTRATIONS CRUD ---
   getRegistrations() {
     const local = JSON.parse(localStorage.getItem(STORAGE_KEYS.REGISTRATIONS) || '[]');
@@ -593,7 +657,8 @@ class SmoStaffAPI {
       baseHours: registrationData.hours || 3,
       earnedHours: 0,
       status: 'pending',
-      checkInTime: null
+      checkInTime: null,
+      phone: registrationData.phone || ''
     };
 
     const registrations = JSON.parse(localStorage.getItem(STORAGE_KEYS.REGISTRATIONS) || '[]');
@@ -608,37 +673,177 @@ class SmoStaffAPI {
       localStorage.setItem(STORAGE_KEYS.ACTIVITIES, JSON.stringify(activities));
     }
 
-    await this.sendGasMutation('registerStaff', { data: newRecord }, `regId=${encodeURIComponent(regId)}&staffId=${encodeURIComponent(registrationData.staffId)}&staffName=${encodeURIComponent(registrationData.staffName)}&activityId=${encodeURIComponent(registrationData.activityId)}&activityTitle=${encodeURIComponent(registrationData.activityTitle)}&baseHours=${registrationData.hours || 3}`);
+    await this.sendGasMutation(
+      'registerStaff',
+      { data: newRecord },
+      `regId=${encodeURIComponent(regId)}&timestamp=${encodeURIComponent(nowStr)}&staffId=${encodeURIComponent(registrationData.staffId)}&staffName=${encodeURIComponent(registrationData.staffName)}&major=${encodeURIComponent(newRecord.major)}&department=${encodeURIComponent(newRecord.department || '')}&position=${encodeURIComponent(newRecord.position)}&activityId=${encodeURIComponent(registrationData.activityId)}&activityTitle=${encodeURIComponent(registrationData.activityTitle)}&baseHours=${registrationData.hours || 3}&phone=${encodeURIComponent(newRecord.phone)}`
+    );
     return { success: true, regId, record: newRecord };
+  }
+
+  async sendGasBatch(action, postPayload, timeoutMs = 30000, maxRetries = 3) {
+    const gasUrl = this.getGasUrl();
+    if (!gasUrl) return { success: true, localOnly: true };
+
+    this.activeMutations++;
+    try {
+      for (let attempt = 1; attempt <= maxRetries; attempt++) {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+          const res = await fetch(gasUrl, {
+            method: 'POST',
+            mode: 'cors',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: action, ...postPayload }),
+            signal: controller.signal
+          });
+          clearTimeout(timeoutId);
+
+          const text = await res.text();
+          try {
+            const json = JSON.parse(text);
+            if (json && json.status === 'success') {
+              return { success: true, response: json };
+            }
+            console.warn(`Batch ${action} attempt ${attempt} returned error:`, json);
+          } catch (parseErr) {
+            if (res.ok) return { success: true };
+          }
+        } catch (err) {
+          clearTimeout(timeoutId);
+          console.warn(`Batch ${action} attempt ${attempt} failed:`, err);
+          if (attempt === maxRetries) {
+            // Last-resort no-cors POST fallback in case browser blocks reading GAS redirect response
+            try {
+              await fetch(gasUrl, {
+                method: 'POST',
+                mode: 'no-cors',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify({ action: action, ...postPayload })
+              });
+              return { success: true, opaque: true };
+            } catch (fallbackErr) {
+              console.warn(`Batch ${action} fallback failed:`, fallbackErr);
+            }
+          }
+        }
+
+        if (attempt < maxRetries) {
+          await new Promise(r => setTimeout(r, 700 * attempt));
+        }
+      }
+      return { success: false };
+    } finally {
+      this.activeMutations = Math.max(0, this.activeMutations - 1);
+    }
+  }
+
+  async bulkRegisterStaff(recordsData, initialStatus = 'pending', onProgress = null) {
+    if (!Array.isArray(recordsData) || recordsData.length === 0) {
+      return { success: false, count: 0, records: [] };
+    }
+
+    const nowStr = new Date().toLocaleString('sv-SE');
+    const isApproved = initialStatus === 'approved';
+    const existingRegs = JSON.parse(localStorage.getItem(STORAGE_KEYS.REGISTRATIONS) || '[]');
+    const existingPairSet = new Set(existingRegs.map(r => `${String(r.staffId).trim()}::${String(r.activityId).trim()}`));
+    const activities = JSON.parse(localStorage.getItem(STORAGE_KEYS.ACTIVITIES) || '[]');
+
+    const newRecords = [];
+    recordsData.forEach(item => {
+      const staffId = String(item.staffId || '').trim();
+      const actId = String(item.activityId || '').trim();
+      const pairKey = `${staffId}::${actId}`;
+      if (!staffId || !actId || existingPairSet.has(pairKey)) return;
+      existingPairSet.add(pairKey);
+
+      const regId = 'REG-' + Date.now() + '-' + Math.floor(1000 + Math.random() * 9000) + '-' + newRecords.length;
+      const baseHours = Number(item.hours || item.baseHours || 3);
+      const rec = {
+        regId,
+        timestamp: nowStr,
+        staffId,
+        staffName: item.staffName || '',
+        major: item.major || 'สาขาวิชาทั่วไป',
+        department: item.department || '',
+        position: item.position || 'ผู้ปฏิบัติงานกิจกรรม',
+        activityId: actId,
+        activityTitle: item.activityTitle || '',
+        baseHours,
+        earnedHours: isApproved ? baseHours : 0,
+        status: isApproved ? 'approved' : 'pending',
+        checkInTime: isApproved ? nowStr : null,
+        phone: item.phone || ''
+      };
+      newRecords.push(rec);
+
+      const targetAct = activities.find(a => a.id === actId);
+      if (targetAct) {
+        targetAct.registeredCount = (targetAct.registeredCount || 0) + 1;
+        if (targetAct.registeredCount >= targetAct.maxQuota) targetAct.status = 'full';
+      }
+    });
+
+    if (newRecords.length === 0) {
+      return { success: false, count: 0, records: [] };
+    }
+
+    localStorage.setItem(STORAGE_KEYS.REGISTRATIONS, JSON.stringify([...newRecords, ...existingRegs]));
+    localStorage.setItem(STORAGE_KEYS.ACTIVITIES, JSON.stringify(activities));
+
+    const BATCH_SIZE = 80;
+    let allServerOk = true;
+    for (let i = 0; i < newRecords.length; i += BATCH_SIZE) {
+      const chunk = newRecords.slice(i, i + BATCH_SIZE);
+      if (onProgress) onProgress(Math.min(i + chunk.length, newRecords.length), newRecords.length);
+      const res = await this.sendGasBatch('bulkRegisterStaff', {
+        records: chunk,
+        initialStatus: isApproved ? 'approved' : 'pending',
+        checkInTime: isApproved ? nowStr : ''
+      });
+      if (!res || !res.success) allServerOk = false;
+    }
+
+    return { success: true, count: newRecords.length, records: newRecords, serverConfirmed: allServerOk };
   }
 
   async sendGasMutation(action, postPayload, queryParamsStr) {
     const gasUrl = this.getGasUrl();
     if (!gasUrl) return;
 
+    this.activeMutations++;
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 6000);
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
 
     try {
-      await fetch(gasUrl, {
+      const res = await fetch(gasUrl, {
         method: 'POST',
-        mode: 'no-cors',
+        mode: 'cors',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({ action: action, ...postPayload }),
         signal: controller.signal
       });
       clearTimeout(timeoutId);
+      try {
+        const json = await res.json();
+        if (json && json.status === 'error') {
+          console.warn(`POST ${action} server error:`, json.message);
+        }
+      } catch (e) {}
     } catch (err) {
       clearTimeout(timeoutId);
       console.warn(`POST ${action} failed, attempting GET query fallback:`, err);
       try {
         const getController = new AbortController();
-        const getTimeoutId = setTimeout(() => getController.abort(), 4000);
+        const getTimeoutId = setTimeout(() => getController.abort(), 10000);
         await fetch(`${gasUrl}?action=${action}&${queryParamsStr}`, { mode: 'no-cors', signal: getController.signal });
         clearTimeout(getTimeoutId);
       } catch (getErr) {
         console.warn(`GET ${action} fallback error:`, getErr);
       }
+    } finally {
+      this.activeMutations = Math.max(0, this.activeMutations - 1);
     }
   }
 
@@ -716,82 +921,107 @@ class SmoStaffAPI {
     return { success: true };
   }
 
-  async bulkApproveHours(regIds) {
+  async bulkApproveHours(regIds, onProgress = null) {
     if (!Array.isArray(regIds) || regIds.length === 0) return { success: false, count: 0 };
     const nowStr = new Date().toLocaleString('sv-SE');
     const registrations = JSON.parse(localStorage.getItem(STORAGE_KEYS.REGISTRATIONS) || '[]');
+    const regIdSet = new Set(regIds.map(id => String(id).trim()));
     let count = 0;
-    const targetRecords = [];
+    const recordsMap = {};
 
     registrations.forEach(r => {
-      if (regIds.includes(r.regId)) {
+      if (regIdSet.has(String(r.regId).trim())) {
         r.status = 'approved';
         r.earnedHours = r.baseHours || 3;
         r.checkInTime = nowStr;
         count++;
-        targetRecords.push(r);
+        recordsMap[r.regId] = r;
       }
     });
 
     localStorage.setItem(STORAGE_KEYS.REGISTRATIONS, JSON.stringify(registrations));
 
-    for (const rec of targetRecords) {
-      await this.sendGasMutation(
-        'approveHours',
-        { regId: rec.regId, checkInTime: nowStr, record: rec },
-        `regId=${encodeURIComponent(rec.regId)}&checkInTime=${encodeURIComponent(nowStr)}&staffId=${encodeURIComponent(rec.staffId)}&staffName=${encodeURIComponent(rec.staffName)}&activityId=${encodeURIComponent(rec.activityId)}&activityTitle=${encodeURIComponent(rec.activityTitle)}&baseHours=${rec.baseHours || 3}`
-      );
+    const BATCH_SIZE = 80;
+    let allServerOk = true;
+    for (let i = 0; i < regIds.length; i += BATCH_SIZE) {
+      const chunkIds = regIds.slice(i, i + BATCH_SIZE);
+      const chunkMap = {};
+      chunkIds.forEach(id => {
+        if (recordsMap[id]) chunkMap[id] = recordsMap[id];
+      });
+      if (onProgress) onProgress(Math.min(i + chunkIds.length, regIds.length), regIds.length);
+      const res = await this.sendGasBatch('bulkApproveHours', {
+        regIds: chunkIds,
+        checkInTime: nowStr,
+        recordsMap: chunkMap
+      });
+      if (!res || !res.success) allServerOk = false;
     }
 
-    return { success: true, count };
+    return { success: true, count, serverConfirmed: allServerOk };
   }
 
-  async bulkRejectHours(regIds) {
+  async bulkRejectHours(regIds, onProgress = null) {
     if (!Array.isArray(regIds) || regIds.length === 0) return { success: false, count: 0 };
     const registrations = JSON.parse(localStorage.getItem(STORAGE_KEYS.REGISTRATIONS) || '[]');
+    const regIdSet = new Set(regIds.map(id => String(id).trim()));
     let count = 0;
-    const targetRecords = [];
+    const recordsMap = {};
 
     registrations.forEach(r => {
-      if (regIds.includes(r.regId)) {
+      if (regIdSet.has(String(r.regId).trim())) {
         r.status = 'rejected';
         r.earnedHours = 0;
+        r.checkInTime = null;
         count++;
-        targetRecords.push(r);
+        recordsMap[r.regId] = r;
       }
     });
 
     localStorage.setItem(STORAGE_KEYS.REGISTRATIONS, JSON.stringify(registrations));
 
-    for (const rec of targetRecords) {
-      await this.sendGasMutation(
-        'rejectHours',
-        { regId: rec.regId, record: rec },
-        `regId=${encodeURIComponent(rec.regId)}&staffId=${encodeURIComponent(rec.staffId)}&staffName=${encodeURIComponent(rec.staffName)}&activityId=${encodeURIComponent(rec.activityId)}&activityTitle=${encodeURIComponent(rec.activityTitle)}&baseHours=${rec.baseHours || 3}`
-      );
+    const BATCH_SIZE = 80;
+    let allServerOk = true;
+    for (let i = 0; i < regIds.length; i += BATCH_SIZE) {
+      const chunkIds = regIds.slice(i, i + BATCH_SIZE);
+      const chunkMap = {};
+      chunkIds.forEach(id => {
+        if (recordsMap[id]) chunkMap[id] = recordsMap[id];
+      });
+      if (onProgress) onProgress(Math.min(i + chunkIds.length, regIds.length), regIds.length);
+      const res = await this.sendGasBatch('bulkRejectHours', {
+        regIds: chunkIds,
+        recordsMap: chunkMap
+      });
+      if (!res || !res.success) allServerOk = false;
     }
 
-    return { success: true, count };
+    return { success: true, count, serverConfirmed: allServerOk };
   }
 
-  async bulkDeleteRegistrations(regIds) {
+  async bulkDeleteRegistrations(regIds, onProgress = null) {
     if (!Array.isArray(regIds) || regIds.length === 0) return { success: false, count: 0 };
     let registrations = JSON.parse(localStorage.getItem(STORAGE_KEYS.REGISTRATIONS) || '[]');
-    const regIdSet = new Set(regIds);
+    const regIdSet = new Set(regIds.map(id => String(id).trim()));
 
     regIds.forEach(id => this.recentDeletedRegIds.add(String(id)));
 
     const initialLen = registrations.length;
-    registrations = registrations.filter(r => !regIdSet.has(r.regId));
+    registrations = registrations.filter(r => !regIdSet.has(String(r.regId).trim()));
     const count = initialLen - registrations.length;
 
     localStorage.setItem(STORAGE_KEYS.REGISTRATIONS, JSON.stringify(registrations));
 
-    for (const regId of regIds) {
-      this.sendGasMutation('deleteRegistration', { regId: regId }, `regId=${encodeURIComponent(regId)}`);
+    const BATCH_SIZE = 80;
+    let allServerOk = true;
+    for (let i = 0; i < regIds.length; i += BATCH_SIZE) {
+      const chunkIds = regIds.slice(i, i + BATCH_SIZE);
+      if (onProgress) onProgress(Math.min(i + chunkIds.length, regIds.length), regIds.length);
+      const res = await this.sendGasBatch('bulkDeleteRegistrations', { regIds: chunkIds });
+      if (!res || !res.success) allServerOk = false;
     }
 
-    return { success: true, count };
+    return { success: true, count, serverConfirmed: allServerOk };
   }
 
   /**

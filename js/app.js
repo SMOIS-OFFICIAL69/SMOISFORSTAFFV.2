@@ -65,10 +65,17 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Search & Filter
   const searchInput = document.getElementById('searchInput');
+  const clearSearchBtn = document.getElementById('clearSearchBtn');
   const categoryFilter = document.getElementById('categoryFilter');
   const statusFilter = document.getElementById('statusFilter');
   const activitiesCountNum = document.getElementById('activitiesCountNum');
   const activitiesGrid = document.getElementById('activitiesGrid');
+
+  // Activity Detail Modal State (Declared early so deep-link open works during initial load)
+  const activityDetailModal = document.getElementById('activityDetailModal');
+  const closeDetailActModalBtn = document.getElementById('closeDetailActModalBtn');
+  const shareDetailActTopBtn = document.getElementById('shareDetailActTopBtn');
+  let currentDetailAct = null;
 
   // Modals
   const staffLoginModal = document.getElementById('staffLoginModal');
@@ -187,6 +194,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Auto-Sync Polling Every 10 Seconds for Instant Google Sheets Edits/Deletes/Adds
   setInterval(async () => {
+    if (api.activeMutations > 0) return;
     const synced = await api.syncDataFromGoogleSheets();
     if (synced) {
       currentActivities = api.getActivities();
@@ -201,7 +209,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Sync Data Instantly When Tab Focus Returns
   document.addEventListener('visibilitychange', async () => {
-    if (!document.hidden) {
+    if (!document.hidden && api.activeMutations === 0) {
       const synced = await api.syncDataFromGoogleSheets();
       if (synced) {
         currentActivities = api.getActivities();
@@ -263,12 +271,17 @@ document.addEventListener('DOMContentLoaded', async () => {
   setInterval(updateClock, 1000);
   updateClock();
 
-  // --- THEME TOGGLE BUTTON (DARK MODE) ---
+  // --- THEME TOGGLE BUTTON (DARK MODE WITH PERSISTENCE) ---
   const themeToggleBtn = document.getElementById('themeToggleBtn');
+  if (localStorage.getItem('smo_staff_theme') === 'dark') {
+    document.body.classList.add('dark-theme');
+    if (themeToggleBtn) themeToggleBtn.innerHTML = '<i class="fa-solid fa-sun" style="color:#f59e0b;"></i>';
+  }
   if (themeToggleBtn) {
     themeToggleBtn.addEventListener('click', () => {
       document.body.classList.toggle('dark-theme');
       const isDark = document.body.classList.contains('dark-theme');
+      localStorage.setItem('smo_staff_theme', isDark ? 'dark' : 'light');
       themeToggleBtn.innerHTML = isDark ? '<i class="fa-solid fa-sun" style="color:#f59e0b;"></i>' : '<i class="fa-solid fa-moon"></i>';
       showToast(isDark ? 'สลับเป็นธีมมืด (Dark Mode)' : 'สลับเป็นธีมสว่าง (Light Mode)', 'info');
     });
@@ -429,6 +442,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   function updateStaffActivityMeter() {
     const staff = api.getCurrentStaff();
     const targetHoursText = document.getElementById('targetHoursText');
+    const summaryTargetHours = document.getElementById('summaryTargetHours');
     const meterSubtitleText = document.getElementById('meterSubtitleText');
     const meterPercentText = document.getElementById('meterPercentText');
     const meterFillBar = document.getElementById('meterFillBar');
@@ -441,6 +455,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!staff) {
       // LOGGED OUT / GUEST STATE: Do NOT display numbers or target hours
       if (targetHoursText) targetHoursText.textContent = '-';
+      if (summaryTargetHours) summaryTargetHours.textContent = '-';
       if (meterSubtitleText) meterSubtitleText.textContent = 'เป้าหมายชั่วโมงกิจกรรม: - ชั่วโมงกิจกรรม';
       if (meterPercentText) meterPercentText.textContent = '-';
       if (meterFillBar) meterFillBar.style.width = '0%';
@@ -463,17 +478,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Earned (approved) hours
     const earned = userRegs
       .filter(r => r.status === 'approved')
-      .reduce((sum, r) => sum + (Number(r.earnedHours || r.hours) || 0), 0);
+      .reduce((sum, r) => sum + (Number(r.earnedHours || r.baseHours || r.hours) || 0), 0);
 
     // Pending hours
     const pending = userRegs
       .filter(r => r.status === 'pending')
-      .reduce((sum, r) => sum + (Number(r.hours) || 0), 0);
+      .reduce((sum, r) => sum + (Number(r.baseHours || r.hours || 3) || 0), 0);
 
     const remaining = Math.max(0, target - earned);
     const percent = Math.min(100, Math.round((earned / target) * 100));
 
     if (targetHoursText) targetHoursText.textContent = target;
+    if (summaryTargetHours) summaryTargetHours.textContent = target;
     if (meterSubtitleText) meterSubtitleText.textContent = `เป้าหมายชั่วโมงกิจกรรม: ${target} ชั่วโมงกิจกรรม`;
     if (meterPercentText) meterPercentText.textContent = `${percent}%`;
     if (meterFillBar) meterFillBar.style.width = `${percent}%`;
@@ -704,6 +720,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Silent background auto-sync timer every 30 seconds for multi-user / multi-device live sync
   setInterval(async () => {
+    if (api.activeMutations > 0) return;
     await loadAllData(false);
   }, 30000);
 
@@ -825,9 +842,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     const remaining = Math.max(0, target - earned);
 
     const targetHoursText = document.getElementById('targetHoursText');
+    const summaryTargetHours = document.getElementById('summaryTargetHours');
     const meterSubtitleText = document.getElementById('meterSubtitleText');
 
     if (targetHoursText) targetHoursText.textContent = target;
+    if (summaryTargetHours) summaryTargetHours.textContent = target;
     if (meterSubtitleText) meterSubtitleText.textContent = `เป้าหมายชั่วโมงกิจกรรม: ${target} ชั่วโมงกิจกรรม`;
 
     if (summaryEarnedHours) summaryEarnedHours.textContent = earned;
@@ -905,7 +924,20 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // SEARCH & FILTER ACTIVITIES
-  if (searchInput) searchInput.addEventListener('input', filterAndRenderActivities);
+  if (searchInput) {
+    searchInput.addEventListener('input', () => {
+      if (clearSearchBtn) clearSearchBtn.classList.toggle('visible', searchInput.value.trim().length > 0);
+      filterAndRenderActivities();
+    });
+  }
+  if (clearSearchBtn && searchInput) {
+    clearSearchBtn.addEventListener('click', () => {
+      searchInput.value = '';
+      clearSearchBtn.classList.remove('visible');
+      searchInput.focus();
+      filterAndRenderActivities();
+    });
+  }
   if (statusFilter) statusFilter.addEventListener('change', filterAndRenderActivities);
 
   function filterAndRenderActivities() {
@@ -914,28 +946,41 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const query = searchInput ? searchInput.value.trim().toLowerCase() : '';
     const stat = statusFilter ? statusFilter.value : '';
+    if (clearSearchBtn && searchInput) {
+      clearSearchBtn.classList.toggle('visible', searchInput.value.trim().length > 0);
+    }
 
     let list = [...currentActivities];
 
     // SORT BY NEAREST DATE FIRST (Ascending order of activity date YYYY-MM-DD)
     list.sort((a, b) => {
-      const timeA = a.date ? new Date(a.date.trim()).getTime() : 9999999999999;
-      const timeB = b.date ? new Date(b.date.trim()).getTime() : 9999999999999;
+      const dateA = String(a.date || '').trim();
+      const dateB = String(b.date || '').trim();
+      const timeA = dateA ? (new Date(dateA).getTime() || 9999999999999) : 9999999999999;
+      const timeB = dateB ? (new Date(dateB).getTime() || 9999999999999) : 9999999999999;
       return timeA - timeB;
     });
 
     if (query) {
-      list = list.filter(a => a.title.toLowerCase().includes(query) || a.location.toLowerCase().includes(query) || a.id.toLowerCase().includes(query));
+      list = list.filter(a =>
+        String(a.title || '').toLowerCase().includes(query) ||
+        String(a.location || '').toLowerCase().includes(query) ||
+        String(a.id || '').toLowerCase().includes(query)
+      );
     }
     if (stat) {
       list = list.filter(a => a.status === stat);
     }
 
+    if (activitiesCountNum) {
+      activitiesCountNum.textContent = `แสดง ${list.length} / ${currentActivities.length} รายการ`;
+    }
+
     if (list.length === 0) {
       if (currentActivities.length === 0) {
-        activitiesGrid.innerHTML = `<div style="grid-column: 1/-1; text-align: center; color: var(--text-gray); padding: 3.5rem 1rem; background: #fff; border-radius: 12px; border: 1px solid var(--border-light);"><i class="fa-solid fa-arrows-rotate fa-spin" style="font-size: 2.2rem; margin-bottom: 0.85rem; color: #2563eb;"></i><p style="font-size: 1rem; font-weight: 600; color: var(--text-dark); margin-bottom: 0.35rem;">กำลังเชื่อมต่อและดึงข้อมูลสดจากระบบ...</p><small style="color: var(--text-gray);">กรุณารอสักครู่ ระบบกำลังโหลดรายการกิจกรรมและข้อมูลล่าสุดจาก Google Sheets</small></div>`;
+        activitiesGrid.innerHTML = `<div style="grid-column: 1/-1; text-align: center; color: var(--text-gray); padding: 3.5rem 1rem; background: var(--bg-card); border-radius: 12px; border: 1px solid var(--border-light);"><i class="fa-solid fa-arrows-rotate fa-spin" style="font-size: 2.2rem; margin-bottom: 0.85rem; color: #2563eb;"></i><p style="font-size: 1rem; font-weight: 600; color: var(--text-dark); margin-bottom: 0.35rem;">กำลังเชื่อมต่อและดึงข้อมูลสดจากระบบ...</p><small style="color: var(--text-gray);">กรุณารอสักครู่ ระบบกำลังโหลดรายการกิจกรรมและข้อมูลล่าสุดจาก Google Sheets</small></div>`;
       } else {
-        activitiesGrid.innerHTML = `<div style="grid-column: 1/-1; text-align: center; color: var(--text-gray); padding: 3rem; background: #fff; border-radius: 12px; border: 1px solid var(--border-light);"><i class="fa-solid fa-folder-open" style="font-size: 2.5rem; margin-bottom: 0.75rem; color: #cbd5e1;"></i><p>ไม่พบรายการกิจกรรมตามเงื่อนไขที่ค้นหา</p></div>`;
+        activitiesGrid.innerHTML = `<div style="grid-column: 1/-1; text-align: center; color: var(--text-gray); padding: 3rem; background: var(--bg-card); border-radius: 12px; border: 1px solid var(--border-light);"><i class="fa-solid fa-folder-open" style="font-size: 2.5rem; margin-bottom: 0.75rem; color: #cbd5e1; display: block;"></i><p style="font-weight: 600; color: var(--text-dark); margin-bottom: 0.25rem;">ไม่พบรายการกิจกรรมตามเงื่อนไขที่ค้นหา</p><small>ลองล้างคำค้นหาหรือเปลี่ยนตัวกรองสถานะ</small></div>`;
       }
       return;
     }
@@ -958,28 +1003,38 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (isClosed) { badgeClass = 'badge-closed'; badgeText = '🔴 ปิดรับสมัครแล้ว'; }
       else if (isFull) { badgeClass = 'badge-full'; badgeText = 'เต็มจำนวน'; }
 
+      const quotaMax = Math.max(1, Number(act.maxQuota) || 1);
+      const quotaPercent = Math.min(100, Math.round((act.registeredCount / quotaMax) * 100));
+      const quotaBarClass = isFull ? 'full' : (quotaPercent >= 80 ? 'warn' : '');
+
       const directBannerUrl = convertDriveUrlToDirectLink(act.banner) || 'https://images.unsplash.com/photo-1517245386807-bb43f82c33c4?auto=format&fit=crop&w=600&q=80';
 
       return `
-        <div class="activity-card" style="${isClosed ? 'opacity: 0.88; border: 1px dashed #cbd5e1;' : ''}">
+        <div class="activity-card" style="${isClosed ? 'opacity: 0.88; border: 1px dashed var(--border-light);' : ''}">
           <div class="card-banner act-click-trigger" data-act-id="${act.id}" style="background-image: url('${directBannerUrl}'); cursor: pointer;" title="คลิกเพื่อดูรายละเอียดและป้ายภาพกิจกรรมแบบเต็ม">
             <div class="card-banner-overlay"></div>
+            ${isRegistered ? '<div class="badge-registered"><i class="fa-solid fa-circle-check"></i> ลงทะเบียนแล้ว</div>' : ''}
             <div class="card-badge ${badgeClass}">${badgeText}</div>
             <div class="hours-credit-badge"><i class="fa-solid fa-clock"></i> +${act.hours || 3} ชม.สะสม</div>
           </div>
           <div class="card-body">
             <h3 class="card-title act-click-trigger" data-act-id="${act.id}" style="cursor: pointer;" title="คลิกเพื่อดูรายละเอียดและรูปภาพแบบเต็ม">${act.title}</h3>
-            <p style="font-size: 0.85rem; color: var(--text-gray); line-height: 1.4;">${act.description}</p>
+            <p class="card-desc-clamp">${act.description || 'ไม่มีรายละเอียดเพิ่มเติม'}</p>
             <div class="card-info">
               <div class="info-item"><i class="fa-regular fa-calendar-check"></i> วันที่: ${act.date}</div>
               <div class="info-item"><i class="fa-regular fa-clock"></i> เวลา: ${act.time}</div>
               <div class="info-item"><i class="fa-solid fa-location-dot"></i> สถานที่: ${act.location}</div>
             </div>
-            <div style="font-size: 0.8rem; color: var(--text-gray); display: flex; justify-content: space-between; margin-top: 0.25rem; align-items: center;">
-              <span>ยอดลงทะเบียน:</span>
-              <span style="color: var(--primary-blue); font-weight: 700;">
-                ${act.registeredCount} / ${act.maxQuota} คน <i class="fa-solid fa-users" style="font-size:0.75rem;"></i>
-              </span>
+            <div class="card-quota-box">
+              <div class="card-quota-row">
+                <span>ยอดลงทะเบียน:</span>
+                <span style="color: ${isFull ? 'var(--text-red)' : 'var(--primary-blue)'}; font-weight: 700;">
+                  ${act.registeredCount} / ${act.maxQuota} คน <i class="fa-solid fa-users" style="font-size:0.75rem;"></i>
+                </span>
+              </div>
+              <div class="card-quota-bar">
+                <div class="card-quota-fill ${quotaBarClass}" style="width: ${quotaPercent}%;"></div>
+              </div>
             </div>
           </div>
           <div class="card-footer">
@@ -1005,12 +1060,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (openActivities.length > 0) {
       if (closedActivities.length > 0 || !stat) {
         activitiesGrid.insertAdjacentHTML('beforeend', `
-          <div class="activity-section-header" style="grid-column: 1/-1; margin: 0.25rem 0 0.75rem 0; padding-bottom: 0.6rem; border-bottom: 2px solid #e2e8f0; display: flex; align-items: center; justify-content: space-between;">
+          <div class="activity-section-header" style="grid-column: 1/-1; margin: 0.25rem 0 0.75rem 0; padding-bottom: 0.6rem; border-bottom: 2px solid var(--border-light); display: flex; align-items: center; justify-content: space-between;">
             <div style="display: flex; align-items: center; gap: 0.5rem;">
               <span style="display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%; background: #dbeafe; color: #2563eb; font-size: 0.95rem;">
                 <i class="fa-solid fa-folder-open"></i>
               </span>
-              <h3 style="font-size: 1.1rem; font-weight: 700; color: #1e293b; margin: 0;">กิจกรรมที่กำลังเปิดรับสมัคร</h3>
+              <h3 style="font-size: 1.1rem; font-weight: 700; color: var(--text-dark); margin: 0;">กิจกรรมที่กำลังเปิดรับสมัคร</h3>
             </div>
             <span style="background: #eff6ff; color: #2563eb; font-size: 0.8rem; font-weight: 600; padding: 0.2rem 0.65rem; border-radius: 20px; border: 1px solid #bfdbfe;">
               ${openActivities.length} รายการ
@@ -1110,10 +1165,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // --- ACTIVITY DETAIL & POSTER IMAGE PREVIEW MODAL ---
-  const activityDetailModal = document.getElementById('activityDetailModal');
-  const closeDetailActModalBtn = document.getElementById('closeDetailActModalBtn');
-  const shareDetailActTopBtn = document.getElementById('shareDetailActTopBtn');
-  let currentDetailAct = null;
 
   function getDeepLinkActivityId() {
     try {
@@ -1580,7 +1631,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  function openActivityParticipantsModal(actId) {
+  async function openActivityParticipantsModal(actId) {
     if (currentRole !== 'admin') {
       showToast('ดูรายชื่อผู้ลงทะเบียนได้เฉพาะหน้าผู้ดูแลระบบ (Admin) เท่านั้น', 'warning');
       return;
@@ -1595,11 +1646,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     const dateLabel = document.getElementById('actPartDateLabel');
     const locationLabel = document.getElementById('actPartLocationLabel');
     const hoursLabel = document.getElementById('actPartHoursLabel');
+    const sheetLabel = document.getElementById('actPartSheetLabel');
 
     if (titleLabel) titleLabel.textContent = `กิจกรรม: ${act.title} (${act.id})`;
     if (dateLabel) dateLabel.textContent = `${act.date} (${act.time})`;
     if (locationLabel) locationLabel.textContent = act.location;
     if (hoursLabel) hoursLabel.textContent = `+${act.hours || 3} ชม.`;
+
+    const cachedSheetName = api.getActivitySheetName(actId);
+    if (sheetLabel) {
+      sheetLabel.textContent = cachedSheetName ? `ชีท: ${cachedSheetName} (กำลังซิงค์...)` : 'กำลังดึงข้อมูลชีทกิจกรรม...';
+    }
 
     if (searchActPartInput) searchActPartInput.value = '';
     if (filterActPartStatus) filterActPartStatus.value = '';
@@ -1611,6 +1668,26 @@ document.addEventListener('DOMContentLoaded', async () => {
       const modalContent = activityParticipantsModal.querySelector('.modal-content');
       if (modalContent) modalContent.scrollTop = 0;
       activityParticipantsModal.classList.add('active');
+    }
+
+    // Live pull directly from this activity's dedicated Google Sheet
+    const syncRes = await api.syncActivityRegistrations(actId);
+    if (activeParticipantActId === actId) {
+      if (sheetLabel) {
+        if (syncRes && syncRes.sheetName) {
+          sheetLabel.textContent = `ชีท: ${syncRes.sheetName}`;
+        } else {
+          sheetLabel.textContent = 'ยังไม่มีชีทแยก (สร้างอัตโนมัติเมื่อมีผู้สมัคร)';
+        }
+      }
+      if (syncRes && syncRes.success) {
+        currentActivities = api.getActivities();
+        currentRegistrations = api.getRegistrations();
+        renderActivityParticipantsTable(actId);
+        renderActivitiesListTable();
+        filterAndRenderActivities();
+        if (currentRole === 'admin') renderAdminTables();
+      }
     }
   }
 
@@ -2857,52 +2934,47 @@ document.addEventListener('DOMContentLoaded', async () => {
         const hours = parseInt(document.getElementById('adminAddActHours').value, 10) || 3;
         const initialStatus = document.getElementById('adminAddActStatus').value;
 
-        let successCount = 0;
-        let failCount = 0;
+        const recordsPayload = selectedStaffList.map(staff => ({
+          activityId: actId,
+          activityTitle: actTitle,
+          hours: hours,
+          staffId: staff.studentId,
+          staffName: staff.fullName,
+          major: staff.major,
+          department: staff.department,
+          position: staff.position,
+          phone: staff.phone || ''
+        }));
 
-        for (let i = 0; i < selectedStaffList.length; i++) {
-          const staff = selectedStaffList[i];
-          if (submitBtn && selectedStaffList.length > 1) {
-            submitBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> กำลังบันทึก (${i + 1}/${selectedStaffList.length})...`;
-          }
-
-          const payload = {
-            activityId: actId,
-            activityTitle: actTitle,
-            hours: hours,
-            staffId: staff.studentId,
-            staffName: staff.fullName,
-            major: staff.major,
-            department: staff.department,
-            position: staff.position,
-            phone: staff.phone || ''
-          };
-
-          const res = await api.registerStaff(payload);
-          if (res && res.success) {
-            successCount++;
-            if (initialStatus === 'approved' && res.regId) {
-              await api.approveHours(res.regId);
-            }
-          } else {
-            failCount++;
-          }
+        if (submitBtn) {
+          submitBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> กำลังบันทึกลง Google Sheets (${recordsPayload.length} คน)...`;
         }
+
+        const res = await api.bulkRegisterStaff(recordsPayload, initialStatus, (done, total) => {
+          if (submitBtn && total > 80) {
+            submitBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> กำลังบันทึกลง Google Sheets (${done}/${total} คน)...`;
+          }
+        });
 
         if (addStaffToActModal) addStaffToActModal.classList.remove('active');
 
-        if (successCount > 0) {
-          if (selectedStaffList.length === 1) {
+        if (res && res.success && res.count > 0) {
+          if (res.serverConfirmed === false) {
+            showToast(`⚠️ บันทึกเพิ่ม ${res.count} คนในเครื่องแล้ว แต่บางชุดซิงค์ขึ้น Google Sheets ไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อ`, 'warning');
+          } else if (res.count === 1) {
             showToast(`✅ บันทึกเพิ่มคุณ ${selectedStaffList[0].fullName} เข้ากิจกรรมสำเร็จเรียบร้อยแล้ว!`, 'success');
           } else {
-            showToast(`✅ บันทึกเพิ่มผู้ปฏิบัติงานสำเร็จทั้งหมด ${successCount} คน!`, 'success');
+            showToast(`✅ บันทึกเพิ่มผู้ปฏิบัติงานลงชีทสำเร็จทั้งหมด ${res.count} คน!`, 'success');
           }
           await loadAllData();
           renderActivitiesListTable();
           filterAndRenderActivities();
+          if (activeParticipantActId === actId) {
+            renderActivityParticipantsTable(actId);
+          }
           autoDriveBackup('admin_bulk_add_staff_to_activity');
         } else {
-          showToast('❌ ไม่สามารถเพิ่มผู้ปฏิบัติงานเข้ากิจกรรมได้ กรุณาลองใหม่อีกครั้ง', 'error');
+          showToast('❌ ไม่สามารถเพิ่มผู้ปฏิบัติงานเข้ากิจกรรมได้ (อาจลงทะเบียนซ้ำแล้วทั้งหมด)', 'error');
         }
       } catch (err) {
         console.error('Error adding staff to activity:', err);
@@ -3135,139 +3207,24 @@ document.addEventListener('DOMContentLoaded', async () => {
       updateAdminBulkCount();
     }
 
-    // GLOBAL LISTENERS FOR ADMIN BULK ACTIONS (APPROVAL DASHBOARD)
-    ['selectAllAdminApproveCheck', 'headerAdminSelectAllCheck'].forEach(id => {
-      const el = document.getElementById(id);
-      if (el) {
-        el.addEventListener('change', (e) => {
-          const isChecked = e.target.checked;
-          document.querySelectorAll('.admin-select-reg-check').forEach(cb => {
-            cb.checked = isChecked;
-          });
-          const event = new Event('change');
-          const firstChk = document.querySelector('.admin-select-reg-check');
-          if (firstChk) firstChk.dispatchEvent(event);
-        });
-      }
-    });
-
-    const bulkApproveHrsBtn = document.getElementById('bulkApproveHrsBtn');
-    if (bulkApproveHrsBtn) {
-      bulkApproveHrsBtn.addEventListener('click', async () => {
-        const checkedBoxes = Array.from(document.querySelectorAll('.admin-select-reg-check:checked'));
-        const selectedIds = checkedBoxes.map(cb => cb.value);
-        if (selectedIds.length === 0) return;
-
-        if (confirm(`คุณต้องการอนุมัติชั่วโมงกิจกรรมให้กับรายการที่เลือกจำนวน ${selectedIds.length} รายการ ใช่หรือไม่?`)) {
-          bulkApproveHrsBtn.disabled = true;
-          bulkApproveHrsBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> กำลังอนุมัติ (${selectedIds.length})...`;
-
-          await api.bulkApproveHours(selectedIds);
-          showToast(`✅ อนุมัติชั่วโมงกิจกรรมสำเร็จรวม ${selectedIds.length} รายการ!`, 'success');
-          await loadAllData();
-          renderAdminTables();
-          renderRegistrationsListTable();
-          autoDriveBackup('bulk_hours_approval');
+    if (pendingList.length === 0) {
+      const badge = document.getElementById('selectedAdminRegCountBadge');
+      const approveBtn = document.getElementById('bulkApproveHrsBtn');
+      const rejectBtn = document.getElementById('bulkRejectHrsBtn');
+      const selectAllCheck = document.getElementById('selectAllAdminApproveCheck');
+      const headerCheck = document.getElementById('headerAdminSelectAllCheck');
+      if (badge) badge.textContent = 'เลือก 0 รายการ';
+      document.querySelectorAll('.admin-bulk-count-num').forEach(el => el.textContent = '0');
+      [approveBtn, rejectBtn].forEach(btn => {
+        if (btn) {
+          btn.disabled = true;
+          btn.style.opacity = '0.5';
         }
       });
-    }
-
-    const bulkRejectHrsBtn = document.getElementById('bulkRejectHrsBtn');
-    if (bulkRejectHrsBtn) {
-      bulkRejectHrsBtn.addEventListener('click', async () => {
-        const checkedBoxes = Array.from(document.querySelectorAll('.admin-select-reg-check:checked'));
-        const selectedIds = checkedBoxes.map(cb => cb.value);
-        if (selectedIds.length === 0) return;
-
-        if (confirm(`คุณต้องการปฏิเสธรายการลงทะเบียนที่เลือกจำนวน ${selectedIds.length} รายการ ใช่หรือไม่?`)) {
-          bulkRejectHrsBtn.disabled = true;
-          bulkRejectHrsBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> กำลังบันทึก (${selectedIds.length})...`;
-
-          await api.bulkRejectHours(selectedIds);
-          showToast(`❌ ปฏิเสธรายการลงทะเบียนสำเร็จรวม ${selectedIds.length} รายการ`, 'info');
-          await loadAllData();
-          renderAdminTables();
-          renderRegistrationsListTable();
-          autoDriveBackup('bulk_hours_rejection');
-        }
-      });
-    }
-
-    // GLOBAL LISTENERS FOR REGISTRATIONS MODAL BULK ACTIONS
-    ['selectAllModalRegsCheck', 'headerModalRegsSelectAllCheck'].forEach(id => {
-      const el = document.getElementById(id);
-      if (el) {
-        el.addEventListener('change', (e) => {
-          const isChecked = e.target.checked;
-          document.querySelectorAll('.modal-select-reg-check').forEach(cb => {
-            cb.checked = isChecked;
-          });
-          const event = new Event('change');
-          const firstChk = document.querySelector('.modal-select-reg-check');
-          if (firstChk) firstChk.dispatchEvent(event);
-        });
-      }
-    });
-
-    const bulkApproveModalRegsBtn = document.getElementById('bulkApproveModalRegsBtn');
-    if (bulkApproveModalRegsBtn) {
-      bulkApproveModalRegsBtn.addEventListener('click', async () => {
-        const checkedBoxes = Array.from(document.querySelectorAll('.modal-select-reg-check:checked'));
-        const selectedIds = checkedBoxes.map(cb => cb.value);
-        if (selectedIds.length === 0) return;
-
-        if (confirm(`คุณต้องการอนุมัติรายการที่เลือกจำนวน ${selectedIds.length} รายการ ใช่หรือไม่?`)) {
-          bulkApproveModalRegsBtn.disabled = true;
-          bulkApproveModalRegsBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> กำลังอนุมัติ (${selectedIds.length})...`;
-
-          await api.bulkApproveHours(selectedIds);
-          showToast(`✅ อนุมัติชั่วโมงกิจกรรมสำเร็จรวม ${selectedIds.length} รายการ!`, 'success');
-          await loadAllData();
-          renderAdminTables();
-          renderRegistrationsListTable();
-          autoDriveBackup('bulk_modal_hours_approval');
-        }
-      });
-    }
-
-    const bulkRejectModalRegsBtn = document.getElementById('bulkRejectModalRegsBtn');
-    if (bulkRejectModalRegsBtn) {
-      bulkRejectModalRegsBtn.addEventListener('click', async () => {
-        const checkedBoxes = Array.from(document.querySelectorAll('.modal-select-reg-check:checked'));
-        const selectedIds = checkedBoxes.map(cb => cb.value);
-        if (selectedIds.length === 0) return;
-
-        if (confirm(`คุณต้องการปฏิเสธรายการที่เลือกจำนวน ${selectedIds.length} รายการ ใช่หรือไม่?`)) {
-          bulkRejectModalRegsBtn.disabled = true;
-          bulkRejectModalRegsBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> กำลังบันทึก (${selectedIds.length})...`;
-
-          await api.bulkRejectHours(selectedIds);
-          showToast(`❌ ปฏิเสธรายการลงทะเบียนสำเร็จรวม ${selectedIds.length} รายการ`, 'info');
-          await loadAllData();
-          renderAdminTables();
-          renderRegistrationsListTable();
-          autoDriveBackup('bulk_modal_hours_rejection');
-        }
-      });
-    }
-
-    const bulkDeleteModalRegsBtn = document.getElementById('bulkDeleteModalRegsBtn');
-    if (bulkDeleteModalRegsBtn) {
-      bulkDeleteModalRegsBtn.addEventListener('click', async () => {
-        const checkedBoxes = Array.from(document.querySelectorAll('.modal-select-reg-check:checked'));
-        const selectedIds = checkedBoxes.map(cb => cb.value);
-        if (selectedIds.length === 0) return;
-
-        if (confirm(`คุณต้องการลบรายการลงทะเบียนที่เลือกจำนวน ${selectedIds.length} รายการ ใช่หรือไม่?\n(ข้อมูลจะถูกลบออกจากตาราง Google Sheets อัตโนมัติ)`)) {
-          bulkDeleteModalRegsBtn.disabled = true;
-          bulkDeleteModalRegsBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> กำลังลบ (${selectedIds.length})...`;
-
-          await api.bulkDeleteRegistrations(selectedIds);
-          showToast(`🗑️ ลบรายการลงทะเบียนสำเร็จรวม ${selectedIds.length} รายการ`, 'success');
-          await loadAllData();
-          renderAdminTables();
-          renderRegistrationsListTable();
-          autoDriveBackup('bulk_modal_delete_registrations');
+      [selectAllCheck, headerCheck].forEach(chk => {
+        if (chk) {
+          chk.checked = false;
+          chk.indeterminate = false;
         }
       });
     }
@@ -3292,6 +3249,201 @@ document.addEventListener('DOMContentLoaded', async () => {
         `);
       });
     }
+  }
+
+  // GLOBAL LISTENERS FOR ADMIN BULK ACTIONS (REGISTERED ONCE TO PREVENT DUPLICATE REQUESTS)
+  ['selectAllAdminApproveCheck', 'headerAdminSelectAllCheck'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.addEventListener('change', (e) => {
+        const isChecked = e.target.checked;
+        document.querySelectorAll('.admin-select-reg-check').forEach(cb => {
+          cb.checked = isChecked;
+        });
+        const firstChk = document.querySelector('.admin-select-reg-check');
+        if (firstChk) firstChk.dispatchEvent(new Event('change'));
+      });
+    }
+  });
+
+  const bulkApproveHrsBtn = document.getElementById('bulkApproveHrsBtn');
+  if (bulkApproveHrsBtn) {
+    bulkApproveHrsBtn.addEventListener('click', async () => {
+      const checkedBoxes = Array.from(document.querySelectorAll('.admin-select-reg-check:checked'));
+      const selectedIds = checkedBoxes.map(cb => cb.value);
+      if (selectedIds.length === 0) return;
+
+      if (!confirm(`คุณต้องการอนุมัติชั่วโมงกิจกรรมให้กับรายการที่เลือกจำนวน ${selectedIds.length} รายการ ใช่หรือไม่?`)) return;
+
+      bulkApproveHrsBtn.disabled = true;
+      bulkApproveHrsBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> กำลังอนุมัติ (${selectedIds.length})...`;
+
+      try {
+        const res = await api.bulkApproveHours(selectedIds, (done, total) => {
+          if (total > 80) {
+            bulkApproveHrsBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> กำลังอนุมัติ (${done}/${total})...`;
+          }
+        });
+        if (res && res.serverConfirmed === false) {
+          showToast(`⚠️ อนุมัติในเครื่องแล้ว ${selectedIds.length} รายการ แต่บางชุดซิงค์ขึ้น Google Sheets ไม่สำเร็จ`, 'warning');
+        } else {
+          showToast(`✅ อนุมัติชั่วโมงกิจกรรมลงชีทสำเร็จรวม ${selectedIds.length} รายการ!`, 'success');
+        }
+        await loadAllData();
+        renderAdminTables();
+        renderRegistrationsListTable();
+        autoDriveBackup('bulk_hours_approval');
+      } finally {
+        bulkApproveHrsBtn.innerHTML = `<i class="fa-solid fa-circle-check"></i> อนุมัติชั่วโมงที่เลือก (<span class="admin-bulk-count-num">0</span>)`;
+      }
+    });
+  }
+
+  const bulkRejectHrsBtn = document.getElementById('bulkRejectHrsBtn');
+  if (bulkRejectHrsBtn) {
+    bulkRejectHrsBtn.addEventListener('click', async () => {
+      const checkedBoxes = Array.from(document.querySelectorAll('.admin-select-reg-check:checked'));
+      const selectedIds = checkedBoxes.map(cb => cb.value);
+      if (selectedIds.length === 0) return;
+
+      if (!confirm(`คุณต้องการปฏิเสธรายการลงทะเบียนที่เลือกจำนวน ${selectedIds.length} รายการ ใช่หรือไม่?`)) return;
+
+      bulkRejectHrsBtn.disabled = true;
+      bulkRejectHrsBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> กำลังบันทึก (${selectedIds.length})...`;
+
+      try {
+        const res = await api.bulkRejectHours(selectedIds, (done, total) => {
+          if (total > 80) {
+            bulkRejectHrsBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> กำลังบันทึก (${done}/${total})...`;
+          }
+        });
+        if (res && res.serverConfirmed === false) {
+          showToast(`⚠️ บันทึกปฏิเสธในเครื่องแล้ว ${selectedIds.length} รายการ แต่บางชุดซิงค์ขึ้น Google Sheets ไม่สำเร็จ`, 'warning');
+        } else {
+          showToast(`❌ ปฏิเสธรายการลงทะเบียนสำเร็จรวม ${selectedIds.length} รายการ`, 'info');
+        }
+        await loadAllData();
+        renderAdminTables();
+        renderRegistrationsListTable();
+        autoDriveBackup('bulk_hours_rejection');
+      } finally {
+        bulkRejectHrsBtn.innerHTML = `<i class="fa-solid fa-circle-xmark"></i> ปฏิเสธรายการที่เลือก (<span class="admin-bulk-count-num">0</span>)`;
+      }
+    });
+  }
+
+  // GLOBAL LISTENERS FOR REGISTRATIONS MODAL BULK ACTIONS
+  ['selectAllModalRegsCheck', 'headerModalRegsSelectAllCheck'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.addEventListener('change', (e) => {
+        const isChecked = e.target.checked;
+        document.querySelectorAll('.modal-select-reg-check').forEach(cb => {
+          cb.checked = isChecked;
+        });
+        const firstChk = document.querySelector('.modal-select-reg-check');
+        if (firstChk) firstChk.dispatchEvent(new Event('change'));
+      });
+    }
+  });
+
+  const bulkApproveModalRegsBtn = document.getElementById('bulkApproveModalRegsBtn');
+  if (bulkApproveModalRegsBtn) {
+    bulkApproveModalRegsBtn.addEventListener('click', async () => {
+      const checkedBoxes = Array.from(document.querySelectorAll('.modal-select-reg-check:checked'));
+      const selectedIds = checkedBoxes.map(cb => cb.value);
+      if (selectedIds.length === 0) return;
+
+      if (!confirm(`คุณต้องการอนุมัติรายการที่เลือกจำนวน ${selectedIds.length} รายการ ใช่หรือไม่?`)) return;
+
+      bulkApproveModalRegsBtn.disabled = true;
+      bulkApproveModalRegsBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> กำลังอนุมัติ (${selectedIds.length})...`;
+
+      try {
+        const res = await api.bulkApproveHours(selectedIds, (done, total) => {
+          if (total > 80) {
+            bulkApproveModalRegsBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> กำลังอนุมัติ (${done}/${total})...`;
+          }
+        });
+        if (res && res.serverConfirmed === false) {
+          showToast(`⚠️ อนุมัติในเครื่องแล้ว ${selectedIds.length} รายการ แต่บางชุดซิงค์ขึ้น Google Sheets ไม่สำเร็จ`, 'warning');
+        } else {
+          showToast(`✅ อนุมัติชั่วโมงกิจกรรมลงชีทสำเร็จรวม ${selectedIds.length} รายการ!`, 'success');
+        }
+        await loadAllData();
+        renderAdminTables();
+        renderRegistrationsListTable();
+        autoDriveBackup('bulk_modal_hours_approval');
+      } finally {
+        bulkApproveModalRegsBtn.innerHTML = `<i class="fa-solid fa-circle-check"></i> อนุมัติ (<span class="modal-bulk-count-num">0</span>)`;
+      }
+    });
+  }
+
+  const bulkRejectModalRegsBtn = document.getElementById('bulkRejectModalRegsBtn');
+  if (bulkRejectModalRegsBtn) {
+    bulkRejectModalRegsBtn.addEventListener('click', async () => {
+      const checkedBoxes = Array.from(document.querySelectorAll('.modal-select-reg-check:checked'));
+      const selectedIds = checkedBoxes.map(cb => cb.value);
+      if (selectedIds.length === 0) return;
+
+      if (!confirm(`คุณต้องการปฏิเสธรายการที่เลือกจำนวน ${selectedIds.length} รายการ ใช่หรือไม่?`)) return;
+
+      bulkRejectModalRegsBtn.disabled = true;
+      bulkRejectModalRegsBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> กำลังบันทึก (${selectedIds.length})...`;
+
+      try {
+        const res = await api.bulkRejectHours(selectedIds, (done, total) => {
+          if (total > 80) {
+            bulkRejectModalRegsBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> กำลังบันทึก (${done}/${total})...`;
+          }
+        });
+        if (res && res.serverConfirmed === false) {
+          showToast(`⚠️ บันทึกปฏิเสธในเครื่องแล้ว ${selectedIds.length} รายการ แต่บางชุดซิงค์ขึ้น Google Sheets ไม่สำเร็จ`, 'warning');
+        } else {
+          showToast(`❌ ปฏิเสธรายการลงทะเบียนสำเร็จรวม ${selectedIds.length} รายการ`, 'info');
+        }
+        await loadAllData();
+        renderAdminTables();
+        renderRegistrationsListTable();
+        autoDriveBackup('bulk_modal_hours_rejection');
+      } finally {
+        bulkRejectModalRegsBtn.innerHTML = `<i class="fa-solid fa-circle-xmark"></i> ปฏิเสธ (<span class="modal-bulk-count-num">0</span>)`;
+      }
+    });
+  }
+
+  const bulkDeleteModalRegsBtn = document.getElementById('bulkDeleteModalRegsBtn');
+  if (bulkDeleteModalRegsBtn) {
+    bulkDeleteModalRegsBtn.addEventListener('click', async () => {
+      const checkedBoxes = Array.from(document.querySelectorAll('.modal-select-reg-check:checked'));
+      const selectedIds = checkedBoxes.map(cb => cb.value);
+      if (selectedIds.length === 0) return;
+
+      if (!confirm(`คุณต้องการลบรายการลงทะเบียนที่เลือกจำนวน ${selectedIds.length} รายการ ใช่หรือไม่?\n(ข้อมูลจะถูกลบออกจากตาราง Google Sheets อัตโนมัติ)`)) return;
+
+      bulkDeleteModalRegsBtn.disabled = true;
+      bulkDeleteModalRegsBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> กำลังลบ (${selectedIds.length})...`;
+
+      try {
+        const res = await api.bulkDeleteRegistrations(selectedIds, (done, total) => {
+          if (total > 80) {
+            bulkDeleteModalRegsBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> กำลังลบ (${done}/${total})...`;
+          }
+        });
+        if (res && res.serverConfirmed === false) {
+          showToast(`⚠️ ลบในเครื่องแล้ว ${selectedIds.length} รายการ แต่บางชุดซิงค์ขึ้น Google Sheets ไม่สำเร็จ`, 'warning');
+        } else {
+          showToast(`🗑️ ลบรายการลงทะเบียนสำเร็จรวม ${selectedIds.length} รายการ`, 'success');
+        }
+        await loadAllData();
+        renderAdminTables();
+        renderRegistrationsListTable();
+        autoDriveBackup('bulk_modal_delete_registrations');
+      } finally {
+        bulkDeleteModalRegsBtn.innerHTML = `<i class="fa-solid fa-trash"></i> ลบรายการ (<span class="modal-bulk-count-num">0</span>)`;
+      }
+    });
   }
 
   // Toast Notifications

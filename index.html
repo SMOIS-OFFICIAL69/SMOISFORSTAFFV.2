@@ -126,25 +126,20 @@
     <section id="staffViewSection">
 
       <!-- Guest Banner (Shown when not logged in) -->
-      <div class="user-hero-card" id="staffLoggedOutHero"
-        style="background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%); color: #ffffff; border: 1px solid #334155; display: flex; flex-direction: column; gap: 0.85rem;">
-        <div class="user-hero-left"
-          style="display: flex; flex-direction: row; align-items: center; gap: 0.75rem; width: 100%; min-width: 0;">
-          <div
-            style="width: 48px; height: 48px; border-radius: 12px; background: rgba(255,255,255,0.1); display: flex; align-items: center; justify-content: center; font-size: 1.35rem; color: #60a5fa; flex-shrink: 0;">
+      <div class="user-hero-card guest-hero-card" id="staffLoggedOutHero">
+        <div class="user-hero-left guest-hero-left">
+          <div class="guest-hero-icon">
             <i class="fa-solid fa-user-lock"></i>
           </div>
-          <div style="flex: 1 1 auto; min-width: 0;">
-            <h2 style="font-size: 1.1rem; font-weight: 700; color: #ffffff; margin-bottom: 0.25rem; line-height: 1.35;">
-              กรุณาเข้าสู่ระบบผู้ปฏิบัติงาน</h2>
-            <p style="font-size: 0.82rem; color: #94a3b8; line-height: 1.4; margin: 0;">
+          <div class="guest-hero-copy">
+            <h2>กรุณาเข้าสู่ระบบผู้ปฏิบัติงาน</h2>
+            <p>
               เข้าสู่ระบบด้วยรหัสนักศึกษาเพื่อดูข้อมูลส่วนบุคคล, เป้าหมายชั่วโมงกิจกรรม และประวัติสะสมชั่วโมงรายบุคคล
             </p>
           </div>
         </div>
-        <div style="width: 100%;">
-          <button class="btn-register" id="openStaffLoginHeroBtn"
-            style="background: #2563eb; width: 100%; min-height: 44px; padding: 0.6rem 1rem; border-radius: 8px; font-size: 0.9rem; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 0.5rem;">
+        <div class="guest-hero-actions">
+          <button class="btn-register guest-login-cta" id="openStaffLoginHeroBtn">
             <i class="fa-solid fa-right-to-bracket"></i> เข้าสู่ระบบด้วยรหัสนักศึกษา
           </button>
         </div>
@@ -207,8 +202,12 @@
         <!-- SEARCH & FILTER BAR CARD -->
         <div class="filter-card-bar">
           <div class="filter-inputs-group">
-            <input type="text" id="searchInput" class="filter-input filter-search-input"
-              placeholder="ค้นหากิจกรรม, สถานที่, รหัส...">
+            <div class="filter-search-wrap">
+              <i class="fa-solid fa-magnifying-glass search-icon"></i>
+              <input type="text" id="searchInput" class="filter-input filter-search-input"
+                placeholder="ค้นหากิจกรรม, สถานที่, รหัส...">
+              <button type="button" id="clearSearchBtn" class="search-clear-btn" title="ล้างคำค้นหา">&times;</button>
+            </div>
 
             <select id="statusFilter" class="filter-input filter-select">
               <option value="">สถานะทั้งหมด</option>
@@ -216,6 +215,8 @@
               <option value="full">เต็มจำนวน</option>
               <option value="closed">ปิดรับแล้ว</option>
             </select>
+
+            <span id="activitiesCountNum" class="filter-results-badge">ทั้งหมด 0 รายการ</span>
           </div>
         </div>
 
@@ -239,7 +240,7 @@
           <div class="summary-stat-card">
             <div class="summary-stat-title">เป้าหมายชั่วโมงกิจกรรม</div>
             <div class="summary-stat-val val-navy">
-              <span id="targetHoursText">-</span> <span class="unit">ชม.</span>
+              <span id="summaryTargetHours">-</span> <span class="unit">ชม.</span>
             </div>
           </div>
           <div class="summary-stat-card">
@@ -287,22 +288,24 @@
           </div>
         </div>
 
-        <table class="history-table">
-          <thead>
-            <tr>
-              <th style="width: 50px;">#</th>
-              <th>ชื่อกิจกรรม / หมวดหมู่</th>
-              <th>วันเวลาจัดกิจกรรม</th>
-              <th>ชั่วโมงกิจกรรมฐาน</th>
-              <th>ชั่วโมงที่ได้รับ</th>
-              <th>สถานะ</th>
-              <th>ดำเนินการ</th>
-            </tr>
-          </thead>
-          <tbody id="historyTableBody">
-            <!-- Dynamic History Table Rows Rendered Here -->
-          </tbody>
-        </table>
+        <div class="table-responsive">
+          <table class="history-table">
+            <thead>
+              <tr>
+                <th style="width: 50px;">#</th>
+                <th>ชื่อกิจกรรม / หมวดหมู่</th>
+                <th>วันเวลาจัดกิจกรรม</th>
+                <th>ชั่วโมงกิจกรรมฐาน</th>
+                <th>ชั่วโมงที่ได้รับ</th>
+                <th>สถานะ</th>
+                <th>ดำเนินการ</th>
+              </tr>
+            </thead>
+            <tbody id="historyTableBody">
+              <!-- Dynamic History Table Rows Rendered Here -->
+            </tbody>
+          </table>
+        </div>
 
       </div>
 
@@ -314,7 +317,7 @@
     <section id="adminViewSection" style="display: none;">
 
       <!-- ส่วนที่ 1: ข้อมูลแอดมิน (ADMIN HERO INFO CARD) -->
-      <div class="user-hero-card" style="background: #eef2ff; border-color: #c7d2fe;">
+      <div class="user-hero-card admin-hero-card">
         <div class="user-hero-left">
           <div class="hero-avatar-box" id="adminHeroAvatarBox" style="background: #312e81; color: white;">
             <i class="fa-solid fa-user-shield"></i>
@@ -332,7 +335,7 @@
       </div>
 
       <!-- ส่วนที่ 2: สถิติภาพรวมแอดมิน (OVERVIEW STATS DASHBOARD - ALL 5 CARDS ARE CLICKABLE) -->
-      <div class="summary-stats-grid" style="grid-template-columns: repeat(5, 1fr); margin-bottom: 1.75rem;">
+      <div class="admin-stats-grid">
 
         <!-- CARD 1: กิจกรรมทั้งหมด (CLICKABLE) -->
         <div class="summary-stat-card summary-stat-card-clickable" id="clickActivitiesCard"
@@ -440,10 +443,9 @@
       </div>
 
       <!-- ส่วนที่ 4: แดชบอร์ดเจ้าหน้าที่จัดการกิจกรรม รายชื่อ & อนุมัติชั่วโมง -->
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;"
-        id="adminApprovalSection">
-        <h3 style="font-size: 1.1rem; font-weight: 700; color: var(--primary-navy);">
-          <i class="fa-solid fa-user-check"></i> แดชบอร์ดเจ้าหน้าที่จัดการกิจกรรม รายชื่อ & อนุมัติชั่วโมง
+      <div class="section-header-bar" id="adminApprovalSection">
+        <h3 style="font-size: 1.1rem; font-weight: 700; color: var(--text-dark);">
+          <i class="fa-solid fa-user-check" style="color: var(--primary-blue);"></i> แดชบอร์ดเจ้าหน้าที่จัดการกิจกรรม รายชื่อ & อนุมัติชั่วโมง
         </h3>
         <button class="btn-register" id="triggerDriveBackupBtn"
           style="background: #10b981; width: auto; padding: 0.45rem 1rem;">
@@ -452,7 +454,7 @@
       </div>
 
       <!-- BULK ACTIONS CONTROL BAR FOR ADMIN APPROVAL DASHBOARD -->
-      <div style="display: flex; justify-content: space-between; align-items: center; background: #ffffff; padding: 0.75rem 1rem; border-radius: 8px; border: 1px solid var(--border-light); margin-bottom: 0.75rem; flex-wrap: wrap; gap: 0.5rem;">
+      <div class="bulk-action-bar">
         <div style="display: flex; align-items: center; gap: 0.75rem;">
           <label style="display: flex; align-items: center; gap: 0.45rem; font-weight: 600; font-size: 0.88rem; cursor: pointer; user-select: none;">
             <input type="checkbox" id="selectAllAdminApproveCheck" style="width: 17px; height: 17px; accent-color: #10b981; cursor: pointer;">
@@ -906,7 +908,7 @@
         </div>
 
         <!-- 4 STAT CARDS FOR THIS INDIVIDUAL -->
-        <div class="summary-stats-grid" style="grid-template-columns: repeat(4, 1fr); margin-bottom: 1.5rem;">
+        <div class="summary-stats-grid" style="margin-bottom: 1.5rem;">
           <div class="summary-stat-card">
             <div class="summary-stat-title">ชั่วโมงอนุมัติแล้ว</div>
             <div class="summary-stat-val val-green"><span id="inspectEarnedHours">0</span> <span class="unit">ชม.</span></div>
@@ -1003,6 +1005,7 @@
             <span><i class="fa-regular fa-calendar-check"></i> <span id="actPartDateLabel">-</span></span>
             <span><i class="fa-solid fa-location-dot"></i> <span id="actPartLocationLabel">-</span></span>
             <span><i class="fa-solid fa-clock"></i> <span id="actPartHoursLabel">+0 ชม.</span></span>
+            <span id="actPartSheetWrap" style="color: #0f9d58; font-weight: 600;"><i class="fa-solid fa-table"></i> <span id="actPartSheetLabel">กำลังตรวจสอบชีท...</span></span>
           </div>
         </div>
         <button class="close-btn" id="closeActPartModalBtn">&times;</button>
